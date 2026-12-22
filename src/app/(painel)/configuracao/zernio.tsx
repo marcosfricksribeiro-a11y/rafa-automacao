@@ -47,10 +47,24 @@ const RECADOS: Record<string, string> = {
     'Erro: não consegui falar com a Zernio para começar a conexão. Tente de novo ' +
     'em alguns minutos.',
   amarrado: 'Pronto: as contas foram amarradas. A lista abaixo mostra como ficou.',
+  /*
+   * A frase antiga dizia que a conta continuava numa "conexão que está
+   * entregando". No painel de uma compradora, em 11/12/2026, isso era falso: a
+   * conta estava presa na porta da Meta, que nunca tinha entregado um evento
+   * para ela, e a frase fazia a conta parecer bem conectada enquanto nada
+   * chegava. A tela diz o que ela sabe (a conta continua pela Meta) e aponta o
+   * botão, em vez de afirmar o que não mediu.
+   */
   'amarrado-ja-pela-meta':
-    'Pronto: as contas foram amarradas. Uma delas já está conectada pela Meta neste ' +
-    'painel, e continua por lá — nada mudou nela. Uma conexão que está entregando não ' +
-    'troca de porta por causa deste botão.',
+    'Pronto: as contas foram amarradas. Alguma delas está conectada pela Meta neste ' +
+    'painel e continua por lá: amarrar não troca a porta de ninguém. Se a porta da ' +
+    'Meta não estiver entregando, use o botão na linha da conta, na lista abaixo.',
+  'porta-trocada':
+    'Pronto: a conta passou a falar pela Zernio. O que sai e o que chega nela vem ' +
+    'pelo conector deles agora.',
+  'porta-nao-trocada':
+    'Erro: não achei essa conta amarrada neste painel. Clique em Amarrar as contas e ' +
+    'tente de novo.',
   'amarrado-sem-id':
     'Pronto, mas alguma conta ficou de fora: a Zernio ainda não leu o perfil dela. ' +
     'Espere alguns minutos e clique de novo.',
@@ -134,6 +148,50 @@ export async function SecaoDaZernio({ resultado }: { resultado?: string }) {
                 <li key={a.contaZernio} className="rounded bg-papel p-2 text-sm">
                   <strong>@{a.usuario || a.contaZernio}</strong> na Zernio é a conta{' '}
                   <span className="font-mono text-xs">{a.igUserId}</span> aqui.
+                  {/*
+                    A porta de cada conta, por linha, e o botão só onde ele tem
+                    o que fazer.
+
+                    Amarrar não troca a porta de ninguém, e isso continua
+                    certo: instalação que funciona não muda de porta por um
+                    clique para organizar nomes. Mas a conta cuja porta da Meta
+                    nunca entregou ficava presa sem jeito de sair pela tela, e
+                    era o caso de uma compradora em 11/12/2026. O preço da
+                    troca está escrito antes do botão, porque o token da Meta
+                    guardado na conta é substituído.
+                  */}
+                  {a.porta === 'meta' && (
+                    <>
+                      <p className="mt-2 text-tinta-fraca">
+                        Hoje ela fala pela Meta neste painel. Se a porta da Meta
+                        não estiver entregando, passe a conta para a Zernio: o
+                        token da Meta guardado nela é substituído, e para voltar
+                        você cola o token outra vez em Conta, no alto desta
+                        página, no botão Conectar / reconectar conta.
+                      </p>
+                      <form method="post" action="/api/painel/zernio" className="mt-2">
+                        <input type="hidden" name="acao" value="trocar-porta" />
+                        <input type="hidden" name="conta" value={a.contaZernio} />
+                        <button
+                          type="submit"
+                          className="rounded border border-linha-forte px-3 py-2 text-sm"
+                        >
+                          Passar esta conta para a Zernio
+                        </button>
+                      </form>
+                    </>
+                  )}
+                  {a.porta === 'zernio' && (
+                    <p className="mt-2 text-tinta-fraca">
+                      Ela fala pela Zernio neste painel.
+                    </p>
+                  )}
+                  {a.porta === 'fora-do-painel' && (
+                    <p className="mt-2 text-tinta-fraca">
+                      Esta conta ainda não existe neste painel. Clique em Amarrar
+                      as contas, que é o botão que a cria.
+                    </p>
+                  )}
                 </li>
               ))}
             </ul>

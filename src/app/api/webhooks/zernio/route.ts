@@ -1,5 +1,6 @@
 import type { NextRequest } from 'next/server';
 import { depois } from '@/lib/depois';
+import { guardarNoAtendimento } from '@/lib/gancho-do-atendimento';
 import { liveDeps } from '@/lib/live-deps';
 import { processEvent, type ProcessResult } from '@/lib/process-event';
 import { readWebhookBody } from '@/lib/webhook-body';
@@ -21,11 +22,12 @@ export const dynamic = 'force-dynamic';
  * porque o HMAC é dos bytes exatos que eles mandaram; grava antes de
  * processar; responde 200 sempre, menos em assinatura inválida.
  *
- * **Esta rota ainda não chama automação nenhuma, de propósito.** Ela recebe,
- * confere, grava e traduz, e é isso. Ligar o motor a uma fonte que nunca
- * entregou nada de verdade seria automação disparando por payload que ninguém
- * viu; o passo seguinte é comparar o que cai aqui com o que está no ar, na
- * tela de medição, e só então ligar.
+ * Ela recebe, confere, grava, traduz, guarda a conversa para quem atende e
+ * chama o motor — nesta ordem, e cada passo com a sua razão escrita abaixo. O
+ * motor ficou desligado enquanto a fonte não tinha entregado nada de verdade,
+ * e foi ligado depois de a tela de medição mostrar o que cai aqui; guardar a
+ * conversa entrou por último, em 11/12/2026, quando uma entrega conferida
+ * chegou ao painel de uma compradora e o Atendimento continuou vazio.
  *
  * O que falta para ligar, e que a entrega não resolve sozinha: **a entrega não
  * traz o id da conta no Instagram**, só o id dela na Zernio e o @. O motor
@@ -119,6 +121,45 @@ export async function POST(request: NextRequest) {
     'nenhuma conta deste painel. Em Configuração, na conexão pela Zernio, ' +
     'clicar em Amarrar as contas.';
 
+  /*
+   * A conversa, para quem atende. Antes de gravar a entrega, de propósito.
+   *
+   * Achado no painel da compradora Adriana, em 11/12/2026: entrega conferida,
+   * conta amarrada, e a tela de Atendimento vazia. A caixa só mostra conversa
+   * que tem alguma mensagem guardada, e aqui ninguém guardava — a primeira
+   * linha só nascia quando uma automação respondia. Mensagem que não casa
+   * automação nenhuma, que é a maioria, não existia para quem atende.
+   *
+   * Vem antes da gravação porque a gravação é que deduplica: gravar primeiro e
+   * falhar aqui faria a reentrega pular o motor. Guardar é idempotente pela
+   * chave da mensagem, então a reentrega não vira duas linhas na conversa.
+   *
+   * Passa por gancho porque este arquivo é o mesmo nos pacotes e o conector da
+   * Zernio viaja até no gratuito, que não leva a pasta `src/lib/inbox`: lá a
+   * chamada não faz nada. Ver `src/lib/gancho-do-atendimento.ts`.
+   *
+   * Falhar aqui não derruba a resposta, e é a mesma razão da gravação: 20
+   * fracassos seguidos desativam a inscrição deles, e aí não chega mais nada.
+   * A linha da entrega diz o que ficou de fora, com o corpo guardado — que é a
+   * diferença entre "não entrou no Atendimento" e "não chegou nada". O motor
+   * segue: a automação não depende da caixa de atendimento. É aqui que o
+   * caminho da Zernio difere do da Meta, que responde 503 e espera reentrega.
+   */
+  let erroDoAtendimento: string | null = null;
+  if (igUserId && !leitura.amostra) {
+    try {
+      await guardarNoAtendimento(leitura, igUserId);
+    } catch (erro) {
+      console.error(
+        'Não consegui guardar a conversa da Zernio no Atendimento.',
+        erro instanceof Error ? erro.name : 'erro desconhecido',
+      );
+      erroDoAtendimento =
+        'Erro: a conversa não entrou no Atendimento. A automação seguiu, e o ' +
+        'corpo desta entrega está guardado aqui.';
+    }
+  }
+
   const primeiraVez = await registrar({
     eventoId: leitura.eventoId,
     evento: lerNomeDoEvento(payload),
@@ -127,7 +168,7 @@ export async function POST(request: NextRequest) {
     motivo: leitura.amostra
       ? 'Pronto: amostra de teste recebida e conferida.'
       : igUserId
-        ? null
+        ? erroDoAtendimento
         : semAmarracao,
     corpo,
   });

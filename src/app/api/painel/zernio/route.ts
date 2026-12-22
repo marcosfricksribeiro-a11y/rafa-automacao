@@ -1,8 +1,11 @@
 import { NextResponse } from 'next/server';
 import { isLoggedIn } from '@/lib/auth';
+import { saveAccount } from '@/lib/repo/accounts';
 import { apagarConexao, garantirSegredo, salvarChave } from '@/lib/repo/zernio-config';
+import { listarAmarracoes } from '@/lib/repo/zernio-contas';
 import { amarrarContasDaZernio } from '@/lib/zernio/amarrar';
 import { credencialDaConexao } from '@/lib/zernio/conexao';
+import { credencialDaZernio } from '@/lib/zernio/credencial';
 import { ErroZernio } from '@/lib/zernio/cliente';
 import { cadastrarEntrada } from '@/lib/zernio/webhook';
 
@@ -72,6 +75,51 @@ export async function POST(request: Request) {
       const segredo = await garantirSegredo();
       const { criada } = await cadastrarEntrada(chave, url, segredo);
       destino.searchParams.set('zernio', criada ? 'webhook-ligado' : 'webhook-ja-estava');
+      return NextResponse.redirect(destino, 303);
+    }
+
+    /*
+     * Passar uma conta da porta da Meta para a Zernio, a pedido e uma por vez.
+     *
+     * Amarrar não faz isso de propósito, e continua não fazendo: trocar a
+     * credencial de uma conta que está entregando por causa de um clique para
+     * organizar nomes derrubaria uma instalação que funciona. O que faltava era
+     * a saída para o caso oposto, que é o de uma compradora em 11/12/2026: a
+     * porta da Meta nunca entregou nada para a conta dela, e não havia como
+     * trocar pela tela.
+     *
+     * Três guardas:
+     *
+     * - **o id da conta no Instagram vem da nossa tabela**, nunca do
+     *   formulário. Formulário forjado só pode nomear uma conta já amarrada
+     *   neste painel; sem isso, um campo escolhido por outra pessoa apontaria
+     *   uma conta qualquer para a Zernio.
+     * - **só com a conexão de pé**, senão a conta sai da porta da Meta e não
+     *   entra em nenhuma: nada sairia por lado nenhum.
+     * - **nada de automático**: é um clique por conta, e a tela diz antes que o
+     *   token da Meta guardado nela é substituído.
+     */
+    if (acao === 'trocar-porta') {
+      const chave = await credencialDaConexao();
+      if (!chave) {
+        destino.searchParams.set('zernio', 'sem-chave');
+        return NextResponse.redirect(destino, 303);
+      }
+      const pedida = String(dados.get('conta') ?? '').trim();
+      const amarracao = (await listarAmarracoes()).find((a) => a.contaZernio === pedida);
+      if (!amarracao) {
+        destino.searchParams.set('zernio', 'porta-nao-trocada');
+        return NextResponse.redirect(destino, 303);
+      }
+      // Sem data de validade: quem renova é a Zernio, e marca não vence.
+      await saveAccount(
+        amarracao.igUserId,
+        amarracao.usuario,
+        credencialDaZernio(pedida),
+        null,
+        'zernio',
+      );
+      destino.searchParams.set('zernio', 'porta-trocada');
       return NextResponse.redirect(destino, 303);
     }
 

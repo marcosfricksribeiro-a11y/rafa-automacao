@@ -53,6 +53,24 @@ vi.mock('@/lib/process-event', () => ({
 vi.mock('@/lib/live-deps', () => ({ liveDeps: {} }));
 vi.mock('@/lib/webhook-summary', () => ({ summarizeResults: () => 'resumo' }));
 
+/*
+ * A conversa guardada para quem atende, espionada: o que importa aqui é SE a
+ * rota guarda, e com qual conta do painel. A tradução em si é testada em
+ * `zernio-no-atendimento.test.ts`.
+ *
+ * O dublê é do GANCHO, não da caixa de entrada: este teste viaja no pacote
+ * gratuito, que leva o conector da Zernio e não leva `src/lib/inbox`. Apontar
+ * para lá deixaria o teste sem módulo na mão de quem instalasse.
+ */
+const guardadas: { entrada: unknown; igUserId: string }[] = [];
+let falharAoGuardar = false;
+vi.mock('@/lib/gancho-do-atendimento', () => ({
+  guardarNoAtendimento: vi.fn(async (entrada: unknown, igUserId: string) => {
+    if (falharAoGuardar) throw new Error('banco fora do ar');
+    guardadas.push({ entrada, igUserId });
+  }),
+}));
+
 const resultados: { eventoId: string | null; resultado: string }[] = [];
 vi.mock('@/lib/repo/zernio-entregas', () => ({
   gravarEntrega: vi.fn(async (entrada: Gravada) => {
@@ -110,8 +128,64 @@ describe('a rota de entrada da Zernio', () => {
     gravadas.length = 0;
     processados.length = 0;
     resultados.length = 0;
+    guardadas.length = 0;
+    falharAoGuardar = false;
     segredoAtual = SEGREDO;
     igAmarrado = '17841400271562799';
+  });
+
+  /*
+   * A conversa também é guardada, e isso é separado do motor.
+   *
+   * Achado no painel da Adriana em 11/12/2026: entrega conferida, conta
+   * amarrada, e a tela de Atendimento vazia. A caixa só mostra conversa que tem
+   * mensagem guardada, e aqui ninguém guardava: a primeira linha só nascia
+   * quando uma automação respondia. Mensagem que não casa automação nenhuma —
+   * que é a maioria — não existia para quem atende.
+   */
+  it('mensagem de conta amarrada entra no Atendimento, com a conta do painel', async () => {
+    const corpo = corpoDeMensagem();
+    await POST(pedido(corpo, assinar(corpo)));
+
+    expect(guardadas).toHaveLength(1);
+    expect(guardadas[0].igUserId).toBe('17841400271562799');
+    expect(guardadas[0].entrada).toMatchObject({ tipo: 'mensagem', de: '9988776655' });
+  });
+
+  it('conta não amarrada não guarda conversa: não se sabe de quem ela é', async () => {
+    igAmarrado = null;
+    const corpo = corpoDeMensagem();
+    await POST(pedido(corpo, assinar(corpo)));
+
+    expect(guardadas).toHaveLength(0);
+  });
+
+  it('amostra do portal deles não abre conversa com ninguém', async () => {
+    const corpo = corpoDeMensagem({ test: true });
+    await POST(pedido(corpo, assinar(corpo)));
+
+    expect(guardadas).toHaveLength(0);
+  });
+
+  /*
+   * Falhar ao guardar não derruba a resposta, pelo mesmo motivo que vale para a
+   * gravação: 20 fracassos seguidos desativam a inscrição deles, e aí não chega
+   * mais nada. A entrega fica gravada com o corpo e a linha diz o que faltou,
+   * que é a diferença entre "não entrou no Atendimento" e "não chegou nada".
+   */
+  it('falha ao guardar a conversa: 200, e a linha diz que o Atendimento ficou de fora', async () => {
+    falharAoGuardar = true;
+    const erros = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const corpo = corpoDeMensagem();
+    const resposta = await POST(pedido(corpo, assinar(corpo)));
+    erros.mockRestore();
+
+    expect(resposta.status).toBe(200);
+    expect(gravadas[0].motivo).toContain('Atendimento');
+    expect(gravadas[0].corpo).toBe(corpo);
+    // O motor segue: a automação não depende da caixa de atendimento.
+    expect(processados).toHaveLength(1);
   });
 
   /*

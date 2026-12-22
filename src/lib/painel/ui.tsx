@@ -270,9 +270,17 @@ export function semArroba(igUserId: string): string {
   return igUserId.startsWith('site:') ? 'Cadastro pelo site' : igUserId;
 }
 
-/** O nome que a lista mostra: nome, arroba, ou o que sobrar. */
+/**
+ * O nome que a lista mostra: nome, arroba, ou o que sobrar.
+ *
+ * `nome` é obrigatório de propósito, mesmo podendo ser nulo. Enquanto era
+ * opcional, a tela de Contatos chamava esta função sem ele, o compilador não
+ * dizia nada, e toda pessoa vinda do formulário aparecia como "Cadastro pelo
+ * site" — o nome estava no banco o tempo todo. Quem não tem nome passa
+ * `nome: null`, e aí é uma escolha escrita, não um esquecimento.
+ */
 export function nomeNaTela(pessoa: {
-  nome?: string | null;
+  nome: string | null;
   username: string | null;
   igUserId: string;
 }): string {

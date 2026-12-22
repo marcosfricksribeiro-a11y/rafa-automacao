@@ -7,7 +7,7 @@ import { summarizeResults } from '@/lib/webhook-summary';
 import { liveDeps } from '@/lib/live-deps';
 import { readWebhookBody } from '@/lib/webhook-body';
 import { depois } from '@/lib/depois';
-import { iaResponde } from '@/lib/gancho-da-ia';
+import { iaResponde, museAtende } from '@/lib/gancho-da-ia';
 import {
   recordWebhookEvent,
   markWebhookProcessed,
@@ -164,6 +164,18 @@ export async function POST(request: NextRequest) {
       console.error('webhook: falha ao marcar evento processado', error);
     }
 
+    /*
+     * A integracao com o Muse vem ANTES de a IA responder, como no webhook do
+     * WhatsApp, e pela mesma razao: quem respondeu a abordagem passa a ser
+     * conduzido pela IA do produto, e e essa troca que faz a resposta sair com
+     * o contexto da abertura em vez de um "ola, como posso ajudar?" para quem
+     * acabou de receber um DM nosso.
+     *
+     * Faltava aqui, e so o webhook do WhatsApp chamava: resposta por DM so
+     * passava o bastao na proxima entrega de WhatsApp, que podia ser no dia
+     * seguinte ou nunca.
+     */
+    await museAtende();
     /*
      * Por ultimo, e so se esta instalacao tiver a IA ligada no modo que
      * responde sozinha.
